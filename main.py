@@ -58,6 +58,7 @@ class Harvester:
         self.warmup_bars = hello.get("warmup_bars", 0)
         self.series = {name: [] for name in self.universe}
         self.last_close = {}
+        self.pool_depth = {}   # name -> [depth per hop, USDC raw units]
         self.opened = {}       # name -> (bar, sleeve)
         self.peak_close = {}
         self.resting_until = {}
@@ -85,6 +86,16 @@ class Harvester:
         numer = qty * self.last_close[name] * 10 ** self.qscale
         return numer // 10 ** (row["qty_scale"] + row["price_scale"])
 
+    def capped_amount(self, name, amount):
+        # Keep constant-product impact under 15 bps: impact fraction is
+        # raw_amount * sum(1/depth) with depths in 6-decimal USDC units.
+        hops = [d for d in self.pool_depth.get(name, []) if d > 0]
+        if not hops:
+            return amount
+        ceiling_raw = 0.0015 / sum(1.0 / d for d in hops)
+        ceiling = int(ceiling_raw * 10 ** (self.qscale - 6))
+        return amount if amount <= ceiling else ceiling
+
     def window_return(self, name, bars):
         series = self.series[name]
         if len(series) <= bars:
@@ -107,6 +118,8 @@ class Harvester:
         now = self.now
         for bar in batch["bars"]:
             self.last_close[bar["symbol"]] = int(bar["c"])
+            if bar.get("c_depth"):
+                self.pool_depth[bar["symbol"]] = [int(d) for d in bar["c_depth"]]
         for name in self.universe:
             if name in self.last_close:
                 self.series[name].append(self.last_close[name])
@@ -154,7 +167,7 @@ class Harvester:
 
         def try_buy(name, weight, slip, sleeve):
             nonlocal budget
-            amount = min(int(weight * factor * equity), budget)
+            amount = self.capped_amount(name, min(int(weight * factor * equity), budget))
             if amount < floor:
                 return False
             tickets.append(self.buy_ticket(name, amount, slip))
