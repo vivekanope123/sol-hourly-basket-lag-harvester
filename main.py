@@ -24,8 +24,7 @@ cannot be stranded. No clock, environment, or randomness is consulted,
 so both grading runs produce identical action logs.
 """
 
-import json
-import sys
+import json, sys
 
 CFG = {
     "lag_bars": 18,
@@ -248,5 +247,4 @@ def serve():
             break
 
 
-if __name__ == "__main__":
-    serve()
+serve() if __name__ == "__main__" else None
